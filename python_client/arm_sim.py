@@ -10,18 +10,17 @@ import time
 import mujoco
 import mujoco.viewer
 
-HOME_ANGLE = 90
+HOME_ANGLES = [0, 0]  # 서보 1, 2의 기본자세 (아두이노의 0번, 1번 서보)
 STEP_DELAY = 0.010  # 1도 움직일 때마다 기다리는 시간(초)
 
-SERVO_1, SERVO_2 = 0, 1
-SERVO_COUNT = 2
-HOME = [(i, HOME_ANGLE) for i in range(SERVO_COUNT)]
+SERVO_1 = 0
+SERVO_COUNT = len(HOME_ANGLES)
 
 # (서보 번호, 목표 각도) 순서. main.cpp의 동작을 바꾸면 여기도 바꿔야 한다.
 SEQUENCES = {
-    "strike": [(SERVO_1, 90), (SERVO_2, 10), (SERVO_1, 170), (SERVO_2, 90)] + HOME,
-    "close": HOME + [(SERVO_1, 90), (SERVO_2, 10)],
-    "default": HOME,
+    "strike": [(SERVO_1, 0), (SERVO_1, 180), (SERVO_1, 0)],
+    "close": [(SERVO_1, 90)],
+    "open": [(SERVO_1, 0)],
 }
 
 # 서보 1: 밑판 회전(90도 = 컨베이어 쪽), 서보 2: 어깨(90도 = 수직, 0도 = 수평)
@@ -69,7 +68,7 @@ MODEL_XML = """
 class ArmSim:
     def __init__(self, show_viewer=True):
         self.show_viewer = show_viewer
-        self.angles = [HOME_ANGLE] * SERVO_COUNT
+        self.angles = list(HOME_ANGLES)
         self.model = mujoco.MjModel.from_xml_string(MODEL_XML)
         self.data = mujoco.MjData(self.model)
         self._thread = None

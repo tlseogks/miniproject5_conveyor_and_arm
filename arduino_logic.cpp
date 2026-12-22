@@ -3,13 +3,14 @@
 
 const int SERVO_COUNT = 4;
 const int PINS[SERVO_COUNT] = {5, 6, 9, 10};
-const int HOME_ANGLE = 90;
+const int HOME_ANGLES[SERVO_COUNT] = {0, 0, 90, 90};  // 기본자세
 const int STEP_DELAY = 10;      // 1도 움직일 때마다 기다리는 시간(ms)
 
-// 요구사항의 "1번핀", "2번핀" = 첫 번째, 두 번째 서보
-const int SERVO_1 = 0;          // 5번 핀
-const int SERVO_2 = 1;          // 6번 핀
-// 9번, 10번 핀 서보는 90도로 유지만 하고 움직이지 않는다
+// 0번 서보만 움직인다. 1, 2, 3번 서보는 기본자세를 유지만 한다
+const int ARM = 0;
+const int OPEN_ANGLE = HOME_ANGLES[ARM];
+const int CLOSE_ANGLE = 90;
+const int STRIKE_ANGLE = 180;
 
 Servo servos[SERVO_COUNT];
 int angles[SERVO_COUNT];        // 각 서보의 현재 각도
@@ -27,58 +28,58 @@ void moveServo(int index, int target) {
 }
 
 
-// 기본 설정: 모든 각도를 90도로
-void setDefault() {
-  for (int i = 0; i < SERVO_COUNT; i++) {
-    moveServo(i, HOME_ANGLE);
-  }
+// 열기(기본자세): 0번 서보를 0도로
+void open() {
+  moveServo(ARM, OPEN_ANGLE);
 }
 
 
-// 쳐내기: 1번 0도 -> 2번 0도 -> 1번 180도 -> 기본 설정
+// 막기: 0번 서보를 90도로
+void close() {
+  moveServo(ARM, CLOSE_ANGLE);
+}
+
+
+// 쳐내기: 0번 서보를 0도 -> 180도 -> 0도로 왕복
+// 막은 상태에서 받아도 0도부터 시작하고, 끝나면 열린 상태가 된다
 void strike() {
-  moveServo(SERVO_1, 90);
-  moveServo(SERVO_2, 20);
-  moveServo(SERVO_1, 170);
-  moveServo(SERVO_2, 90);
-  setDefault();
-}
-
-
-void close(){
-  setDefault();
-  moveServo(SERVO_1, 90);
-  moveServo(SERVO_2, 10);
+  open();
+  moveServo(ARM, STRIKE_ANGLE);
+  open();
 }
 
 
 void setup() {
   Serial.begin(9600);
-  // 전원을 켠 직후에는 실제 각도를 알 수 없으므로 90도를 바로 지정한다
+  // 전원을 켠 직후에는 실제 각도를 알 수 없으므로 기본자세를 바로 지정한다
   for (int i = 0; i < SERVO_COUNT; i++) {
-    servos[i].write(HOME_ANGLE);
+    servos[i].write(HOME_ANGLES[i]);
     servos[i].attach(PINS[i]);
-    angles[i] = HOME_ANGLE;
+    angles[i] = HOME_ANGLES[i];
   }
   Serial.println("READY");
 }
 
 
 // 받은 명령 한 줄을 실행하고, 끝나면 완료 메시지를 보낸다
+//   0, 2 : 쳐내기
+//   1, 3 : 받을 때마다 막기 / 열기를 번갈아 실행
+//   strike, close, open : 해당 동작을 바로 실행 (GUI용)
 void runCommand(const String &command) {
-  if (command == "strike") {
+  bool toggle = (command == "1" || command == "3");
+  bool closed = (angles[ARM] == CLOSE_ANGLE);
+
+  if (command == "0" || command == "2" || command == "strike") {
     strike();
-    setDefault();
-    Serial.println("strike done");
+    Serial.println("Strike Done");
   }
-  else if (command == "close") {
-    setDefault();
+  else if (command == "close" || (toggle && !closed)) {
     close();
     Serial.println("Close Done");
   }
-  else if (command == "default") {
-    setDefault();
-    Serial.println("Default Done");
+  else if (command == "open" || (toggle && closed)) {
+    open();
+    Serial.println("Open Done");
   }
   else {
     Serial.println("Unknown Command");

@@ -23,7 +23,7 @@ ARDUINO_VIDS = {0x2341, 0x2A03, 0x1A86, 0x0403, 0x10C4}
 COMMANDS = {
     "strike": ("쳐내기", "strike done"),
     "close": ("막기", "close done"),
-    "default": ("기본자세", "default done"),
+    "open": ("열기(기본자세)", "open done"),
 }
 MODES = {
     "both": "둘 다",
