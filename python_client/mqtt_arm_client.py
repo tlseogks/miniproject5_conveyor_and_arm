@@ -9,8 +9,14 @@
 실행: python mqtt_arm_client.py                                    포트 자동 탐색
       python mqtt_arm_client.py --my-port COM3                     내 팔만 사용
       python mqtt_arm_client.py --my-port COM3 --other-port COM4   두 팔에 나눠서
+
+젯슨(Linux)에서는 포트 이름이 /dev/ttyACM0, /dev/ttyUSB0 형식이다.
+      python3 mqtt_arm_client.py --my-port /dev/ttyACM0
+  준비: pip3 install pyserial paho-mqtt
+        sudo usermod -aG dialout $USER   (포트 권한, 실행 후 다시 로그인)
 """
 import argparse
+import glob
 import queue
 import threading
 import time
@@ -74,7 +80,8 @@ def wait_for(port, expected, timeout):
 
 def open_port(device):
     """포트를 열고 (시리얼, 팔을 구분하는 응답)을 돌려준다."""
-    port = serial.Serial(device, BAUD_RATE, timeout=0.2, write_timeout=2)
+    # Linux는 같은 포트를 여러 프로그램이 열 수 있으므로 독점으로 연다(conveyor.py가 쓰는 포트는 열리지 않는다)
+    port = serial.Serial(device, BAUD_RATE, timeout=0.2, write_timeout=2, exclusive=True)
     try:
         wait_for(port, {"ready"}, READY_TIMEOUT)
         port.write(b"P\n")
@@ -139,38 +146,44 @@ class Arm:
         log(f"{self.name}: id {object_id} 완료 ({reply})")
 
 
+def arduino_ports():
+    ports = {info.device for info in list_ports.comports() if info.vid in ARDUINO_VIDS}
+    ports.update(glob.glob("/dev/ttyCH341USB*"))  # pyserial 목록에 안 나오는 젯슨의 CH341 드라이버 포트
+    return sorted(ports)
+
+
 def find_arms(arms):
     """연결된 아두이노를 하나씩 열어 보고 어느 팔인지 찾아 연결한다."""
-    for info in list_ports.comports():
-        if info.vid not in ARDUINO_VIDS:
-            continue
+    for device in arduino_ports():
         try:
-            port, reply = open_port(info.device)
+            port, reply = open_port(device)
         except (serial.SerialException, TimeoutError, RuntimeError) as error:
-            log(f"{info.device}: 건너뜀 ({error})")
+            log(f"{device}: 건너뜀 ({error})")
             continue
         for arm in arms:
             if arm.replies[0] == reply and arm.port is None:
-                arm.device, arm.port = info.device, port
+                arm.device, arm.port = device, port
                 log(f"{arm.name}: 연결됨 ({arm.device})")
                 break
         else:
             port.close()
-            log(f"{info.device}: 같은 펌웨어의 팔이 이미 있어 건너뜀. --my-port, --other-port로 지정하세요")
+            log(f"{device}: 같은 펌웨어의 팔이 이미 있어 건너뜀. --my-port, --other-port로 지정하세요")
 
 
 def create_mqtt_client(arms):
     arm_by_id = {object_id: arm for arm in arms for object_id in arm.ids}
 
-    def on_connect(client, userdata, flags, reason_code, properties):
-        if reason_code.is_failure:
+    # paho-mqtt 1.x(젯슨의 Python 3.6)와 2.x는 콜백 인자가 달라서 둘 다 받을 수 있게 한다
+    def on_connect(client, userdata, flags, reason_code, properties=None):
+        if reason_code != 0:
             log(f"MQTT: 연결 거부 ({reason_code})")
             return
         # 다시 연결됐을 때도 구독이 살아나도록 여기서 구독한다
         client.subscribe([(MQTT_TOPIC.format(id=i), 1) for i in arm_by_id])
         log(f"MQTT: 연결됨, 구독 id {sorted(arm_by_id)}")
 
-    def on_disconnect(client, userdata, flags, reason_code, properties):
+    def on_disconnect(client, userdata, *args):
+        reason_code = args[1] if len(args) > 1 else args[0]
         log(f"MQTT: 연결 끊김 ({reason_code})")
 
     def on_message(client, userdata, message):
@@ -185,7 +198,10 @@ def create_mqtt_client(arms):
         log(f"MQTT: 받음 {message.topic} {object_id}")
         arm.submit(object_id)
 
-    client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2)
+    try:
+        client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2)
+    except AttributeError:  # paho-mqtt 1.x
+        client = mqtt.Client()
     client.on_connect = on_connect
     client.on_disconnect = on_disconnect
     client.on_message = on_message
@@ -194,8 +210,8 @@ def create_mqtt_client(arms):
 
 def main():
     parser = argparse.ArgumentParser(description="MQTT 로봇팔 클라이언트")
-    parser.add_argument("--my-port", help="내 팔 포트. 다른 팔이 없으면 id 0~3, 있으면 2, 3을 맡는다. 예: COM3")
-    parser.add_argument("--other-port", help="다른 팀원 팔(id 0, 1) 포트. 예: COM4")
+    parser.add_argument("--my-port", help="내 팔 포트. 다른 팔이 없으면 id 0~3, 있으면 2, 3을 맡는다. 예: COM3, /dev/ttyACM0")
+    parser.add_argument("--other-port", help="다른 팀원 팔(id 0, 1) 포트. 예: COM4, /dev/ttyACM1")
     parser.add_argument("--mqtt-host", default=MQTT_HOST)
     parser.add_argument("--mqtt-port", type=int, default=MQTT_PORT)
     args = parser.parse_args()
