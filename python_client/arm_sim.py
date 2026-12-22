@@ -1,6 +1,7 @@
 """로봇팔 MuJoCo 시뮬레이션. 아두이노(main.cpp)와 같은 순서와 속도로 움직인다.
 
-링크 길이와 컨베이어 위치는 실측값이 아니므로 아래 MODEL_XML에서 맞춰야 한다.
+로봇팔 크기와 컨베이어 옆면은 실측값이다. 팔의 폭과 두께, 컨베이어의 폭과 위치, 받침대 높이는
+실측값이 아니므로 아래 MODEL_XML에서 맞춰야 한다.
 """
 import math
 import threading
@@ -10,20 +11,23 @@ import mujoco
 import mujoco.viewer
 
 HOME_ANGLE = 90
-STEP_DELAY = 0.015  # 1도 움직일 때마다 기다리는 시간(초)
+STEP_DELAY = 0.010  # 1도 움직일 때마다 기다리는 시간(초)
 
 SERVO_1, SERVO_2 = 0, 1
-HOME = [(i, HOME_ANGLE) for i in range(4)]
+SERVO_COUNT = 2
+HOME = [(i, HOME_ANGLE) for i in range(SERVO_COUNT)]
 
 # (서보 번호, 목표 각도) 순서. main.cpp의 동작을 바꾸면 여기도 바꿔야 한다.
 SEQUENCES = {
-    "strike": [(SERVO_1, 0), (SERVO_2, 0), (SERVO_1, 180)] + HOME,
-    "close": HOME + [(SERVO_1, 90), (SERVO_2, 0)],
+    "strike": [(SERVO_1, 90), (SERVO_2, 10), (SERVO_1, 170), (SERVO_2, 90)] + HOME,
+    "close": HOME + [(SERVO_1, 90), (SERVO_2, 10)],
     "default": HOME,
 }
 
 # 서보 1: 밑판 회전(90도 = 컨베이어 쪽), 서보 2: 어깨(90도 = 수직, 0도 = 수평)
-# 서보 3, 4: 팔꿈치와 손목(90도 = 일직선)
+# 서보 3, 4는 항상 90도로 고정이므로 팔을 한 덩어리로 만들고 관절을 두지 않는다
+# 밑판 폭 8cm, 높이 5cm / 브래킷 높이 4cm / 밑판 윗면에서 서보 2 축까지 3cm / 팔 길이 17cm
+# 컨베이어 옆면: 입구(-x) 높이 2.5cm, 출구(+x) 높이 5.5cm, 바닥과 윗면 길이 45cm. 1cm 받침대 위에 있다
 MODEL_XML = """
 <mujoco model="conveyor_arm">
   <compiler angle="degree"/>
@@ -33,33 +37,30 @@ MODEL_XML = """
     <joint type="hinge" axis="0 -1 0" range="0 180" damping="0.01"/>
     <position kp="20" dampratio="1"/>
   </default>
+  <asset>
+    <mesh name="conveyor" vertex="-0.225 -0.078 0  0.225 -0.078 0  0.224 -0.078 0.051  -0.225 -0.078 0.021
+                                  -0.225  0.078 0  0.225  0.078 0  0.224  0.078 0.051  -0.225  0.078 0.021"/>
+  </asset>
   <worldbody>
     <light pos="0 -0.5 1.5" dir="0 0.3 -1"/>
     <geom type="plane" size="1 1 0.1" rgba="0.85 0.87 0.9 1"/>
-    <geom name="conveyor" type="box" pos="0 0.2 0.025" size="0.5 0.08 0.025" rgba="0.2 0.2 0.22 1"/>
-    <geom name="base" type="cylinder" pos="0 0 0.035" size="0.045 0.035" rgba="0.3 0.35 0.4 1"/>
-    <body name="turntable" pos="0 0 0.08" gravcomp="1">
+    <geom name="stand" type="box" pos="0 0.13 0.005" size="0.215 0.07 0.005" rgba="0.6 0.62 0.66 1"/>
+    <geom name="conveyor" type="mesh" mesh="conveyor" pos="0 0.13 0.01" rgba="0.3 0.42 0.55 1"/>
+    <geom name="belt" type="box" pos="-0.0004 0.13 0.048" euler="0 -3.821 0" size="0.225 0.08 0.002" rgba="0.2 0.2 0.22 1"/>
+    <geom name="base" type="cylinder" pos="0 0 0.025" size="0.04 0.025" rgba="0.3 0.35 0.4 1"/>
+    <body name="turntable" pos="0 0 0.05" gravcomp="1">
       <joint name="servo1" axis="0 0 1"/>
-      <geom type="box" size="0.03 0.025 0.015" rgba="0.95 0.55 0.15 1"/>
-      <body name="upper_arm" pos="0 0 0.02" gravcomp="1">
+      <geom type="box" pos="0 -0.009 0.02" size="0.013 0.002 0.02" rgba="0.95 0.55 0.15 1"/>
+      <geom type="box" pos="0 0.009 0.02" size="0.013 0.002 0.02" rgba="0.95 0.55 0.15 1"/>
+      <body name="arm" pos="0 0 0.03" gravcomp="1">
         <joint name="servo2"/>
-        <geom type="capsule" fromto="0 0 0 0.11 0 0" size="0.012" rgba="0.2 0.5 0.85 1"/>
-        <body name="forearm" pos="0.11 0 0" gravcomp="1">
-          <joint name="servo3" ref="90"/>
-          <geom type="capsule" fromto="0 0 0 0.1 0 0" size="0.01" rgba="0.3 0.65 0.9 1"/>
-          <body name="hand" pos="0.1 0 0" gravcomp="1">
-            <joint name="servo4" ref="90"/>
-            <geom type="box" pos="0.03 0 0" size="0.03 0.008 0.02" rgba="0.9 0.3 0.25 1"/>
-          </body>
-        </body>
+        <geom name="arm" type="box" pos="0.085 0 0" size="0.085 0.006 0.02" rgba="0.2 0.5 0.85 1"/>
       </body>
     </body>
   </worldbody>
   <actuator>
     <position joint="servo1"/>
     <position joint="servo2"/>
-    <position joint="servo3"/>
-    <position joint="servo4"/>
   </actuator>
 </mujoco>
 """
@@ -68,7 +69,7 @@ MODEL_XML = """
 class ArmSim:
     def __init__(self, show_viewer=True):
         self.show_viewer = show_viewer
-        self.angles = [HOME_ANGLE] * 4
+        self.angles = [HOME_ANGLE] * SERVO_COUNT
         self.model = mujoco.MjModel.from_xml_string(MODEL_XML)
         self.data = mujoco.MjData(self.model)
         self._thread = None

@@ -4,7 +4,7 @@
 const int SERVO_COUNT = 4;
 const int PINS[SERVO_COUNT] = {5, 6, 9, 10};
 const int HOME_ANGLE = 90;
-const int STEP_DELAY = 15;      // 1도 움직일 때마다 기다리는 시간(ms)
+const int STEP_DELAY = 10;      // 1도 움직일 때마다 기다리는 시간(ms)
 
 // 요구사항의 "1번핀", "2번핀" = 첫 번째, 두 번째 서보
 const int SERVO_1 = 0;          // 5번 핀
@@ -13,6 +13,7 @@ const int SERVO_2 = 1;          // 6번 핀
 
 Servo servos[SERVO_COUNT];
 int angles[SERVO_COUNT];        // 각 서보의 현재 각도
+
 
 // 현재 각도에서 목표 각도까지 1도씩 천천히 움직인다
 void moveServo(int index, int target) {
@@ -25,6 +26,7 @@ void moveServo(int index, int target) {
   angles[index] = target;
 }
 
+
 // 기본 설정: 모든 각도를 90도로
 void setDefault() {
   for (int i = 0; i < SERVO_COUNT; i++) {
@@ -32,19 +34,23 @@ void setDefault() {
   }
 }
 
+
 // 쳐내기: 1번 0도 -> 2번 0도 -> 1번 180도 -> 기본 설정
 void strike() {
-  moveServo(SERVO_1, 0);
-  moveServo(SERVO_2, 0);
-  moveServo(SERVO_1, 180);
+  moveServo(SERVO_1, 90);
+  moveServo(SERVO_2, 20);
+  moveServo(SERVO_1, 170);
+  moveServo(SERVO_2, 90);
   setDefault();
 }
+
 
 void close(){
   setDefault();
   moveServo(SERVO_1, 90);
-  moveServo(SERVO_2, 0);
+  moveServo(SERVO_2, 10);
 }
+
 
 void setup() {
   Serial.begin(9600);
@@ -56,6 +62,7 @@ void setup() {
   }
   Serial.println("READY");
 }
+
 
 // 받은 명령 한 줄을 실행하고, 끝나면 완료 메시지를 보낸다
 void runCommand(const String &command) {
