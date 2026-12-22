@@ -21,9 +21,9 @@ ARDUINO_VIDS = {0x2341, 0x2A03, 0x1A86, 0x0403, 0x10C4}
 
 # 명령: (버튼 이름, 아두이노가 끝나고 보내는 메시지)
 COMMANDS = {
-    "strike": ("쳐내기", "strike done"),
-    "close": ("막기", "close done"),
-    "open": ("열기(기본자세)", "open done"),
+    "0": ("A 동작", "done a"),
+    "1": ("B 동작", "done b"),
+    "H": ("기본자세", "home"),
 }
 MODES = {
     "both": "둘 다",
@@ -72,7 +72,7 @@ class Arduino:
             received = b""
             if line == expected:
                 return
-            if line == "unknown command":
+            if line == "err":
                 raise RuntimeError("아두이노가 모르는 명령입니다")
         raise TimeoutError("아두이노가 응답하지 않습니다")
 

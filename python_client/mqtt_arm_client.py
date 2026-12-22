@@ -1,12 +1,12 @@
-"""MQTT로 발행된 물체 id를 구독해서, 로봇팔 아두이노에 그 id를 그대로 보낸다.
+"""MQTT로 발행된 물체 id를 구독해서, 로봇팔 아두이노에 동작 명령을 보낸다.
 
-  id 0, 2 -> 쳐내기 (0번 서보 0도 -> 180도 -> 0도)
-  id 1, 3 -> 받을 때마다 막기(90도) / 열기(0도)를 번갈아 실행
+아두이노 펌웨어는 arm_tracker.ino(= arm_control/src/main.cpp)를 기준으로 한다.
+  id 0 -> "0" 전송 -> A 동작 -> "DONE A"
+  id 1 -> "1" 전송 -> B 동작 -> "DONE B"
+  id 2, 3은 펌웨어에서 다른 팔 담당이므로 받지 않는다. --other-port로 두 번째 팔을 지정하면
+  그 팔이 맡는다. 같은 펌웨어를 쓰므로 id 2는 A 동작("0"), id 3은 B 동작("1")으로 보낸다.
 
-  팔이 하나면 id 0~3을 모두 맡는다. 다른 팔도 연결되면 id 0, 1은 다른 팔, 2, 3은 내 팔이 맡는다.
-  다른 팔이 arm_tracker.ino를 쓰면 id 0, 1의 동작은 그 펌웨어를 따른다.
-
-실행: python mqtt_arm_client.py                                    포트 자동 탐색
+실행: python mqtt_arm_client.py                                    포트 자동 탐색(팔이 하나일 때)
       python mqtt_arm_client.py --my-port COM3                     내 팔만 사용
       python mqtt_arm_client.py --my-port COM3 --other-port COM4   두 팔에 나눠서
 
@@ -32,29 +32,24 @@ MQTT_TOPIC = "/detect/{id}"
 BAUD_RATE = 9600
 READY_TIMEOUT = 5  # 포트를 열면 Uno가 재시작하므로 READY를 기다린다(초)
 REPLY_TIMEOUT = 2
-DONE_TIMEOUT = 10  # 쳐내기는 최대 4.5초쯤 걸린다
+DONE_TIMEOUT = 10  # 동작 한 번에 3초쯤 걸린다
 RECONNECT_DELAY = 3
-MAX_WAIT = 5  # 팔이 바빠서 이보다 오래 기다린 쳐내기는 버린다(물체가 이미 지나갔다)
+MAX_WAIT = 5  # 팔이 바빠서 이보다 오래 기다린 명령은 버린다(물체가 이미 지나갔다)
 
 # 우노 정품과 호환 보드에 쓰이는 USB 칩 제조사 번호
 ARDUINO_VIDS = {0x2341, 0x2A03, 0x1A86, 0x0403, 0x10C4}
 
-MY_IDS = (2, 3)
-OTHER_IDS = (0, 1)
-TOGGLE_IDS = (1, 3)  # 막기 / 열기를 번갈아 하는 id
-
-# 물체 id: 끝나면 오는 메시지(소문자로 바꿔서 비교). "done a", "done b"는 arm_tracker.ino의 메시지다.
-DONE_REPLIES = {
-    0: {"strike done", "done a"},
-    1: {"close done", "open done", "done b"},
-    2: {"strike done"},
-    3: {"close done", "open done"},
+# 물체 id: (보낼 명령, 끝나면 오는 메시지). 메시지는 소문자로 바꿔서 비교한다.
+MY_ACTIONS = {
+    0: ("0", "done a"),
+    1: ("1", "done b"),
+}
+OTHER_ACTIONS = {
+    2: ("0", "done a"),
+    3: ("1", "done b"),
 }
 
-# "P"를 보냈을 때의 응답으로 어느 팔인지 구분한다. 내 펌웨어에는 P 명령이 없다.
-MY_REPLY = "unknown command"
-OTHER_REPLY = "pong"
-ERROR_REPLIES = {"unknown command", "err", "busy", "stop", "home", "ready"}
+ERROR_REPLIES = {"err", "busy", "stop", "home", "ready"}
 
 
 def log(message):
@@ -62,7 +57,7 @@ def log(message):
 
 
 def wait_for(port, expected, timeout):
-    """expected 중 하나가 올 때까지 기다렸다가 그 메시지를 돌려준다."""
+    """expected 메시지가 올 때까지 기다린다."""
     deadline = time.monotonic() + timeout
     received = b""
     while time.monotonic() < deadline:
@@ -71,21 +66,22 @@ def wait_for(port, expected, timeout):
             continue  # 아직 한 줄이 다 오지 않았다
         line = received.decode("ascii", errors="ignore").strip().lower()
         received = b""
-        if line in expected:
-            return line
+        if line == expected:
+            return
         if line in ERROR_REPLIES:
             raise RuntimeError(f"아두이노 응답: {line}")
     raise TimeoutError("아두이노가 응답하지 않습니다")
 
 
 def open_port(device):
-    """포트를 열고 (시리얼, 팔을 구분하는 응답)을 돌려준다."""
+    """포트를 열고 로봇팔 펌웨어가 맞는지 확인한다."""
     # Linux는 같은 포트를 여러 프로그램이 열 수 있으므로 독점으로 연다(conveyor.py가 쓰는 포트는 열리지 않는다)
     port = serial.Serial(device, BAUD_RATE, timeout=0.2, write_timeout=2, exclusive=True)
     try:
-        wait_for(port, {"ready"}, READY_TIMEOUT)
+        wait_for(port, "ready", READY_TIMEOUT)
         port.write(b"P\n")
-        return port, wait_for(port, {MY_REPLY, OTHER_REPLY}, REPLY_TIMEOUT)
+        wait_for(port, "pong", REPLY_TIMEOUT)
+        return port
     except Exception:
         port.close()
         raise
@@ -94,10 +90,9 @@ def open_port(device):
 class Arm:
     """팔 하나. 받은 명령을 자기 스레드에서 차례대로 실행한다."""
 
-    def __init__(self, name, ids, replies, device=None):
+    def __init__(self, name, actions, device):
         self.name = name
-        self.ids = ids
-        self.replies = replies  # 허용하는 펌웨어의 응답. 자동 탐색은 첫 번째 것만 쓴다
+        self.actions = actions
         self.device = device
         self.port = None
         self.jobs = queue.Queue()
@@ -109,11 +104,7 @@ class Arm:
         self.jobs.put((object_id, time.monotonic()))
 
     def _connect(self):
-        port, reply = open_port(self.device)
-        if reply not in self.replies:
-            port.close()
-            raise RuntimeError("다른 팔이 연결된 포트입니다. 포트 지정을 확인하세요")
-        self.port = port
+        self.port = open_port(self.device)
         log(f"{self.name}: 연결됨 ({self.device})")
 
     def _disconnect(self):
@@ -135,15 +126,15 @@ class Arm:
 
     def _run(self, object_id, received_at):
         waited = time.monotonic() - received_at
-        # 막기/열기는 하나라도 버리면 그 뒤로 순서가 뒤바뀌므로 늦어도 실행한다
-        if waited > MAX_WAIT and object_id not in TOGGLE_IDS:
+        if waited > MAX_WAIT:
             log(f"{self.name}: id {object_id} 버림 ({waited:.1f}초 지남)")
             return
-        log(f"{self.name}: id {object_id} 실행")
+        command, done = self.actions[object_id]
+        log(f"{self.name}: id {object_id} -> {command} 실행")
         self.port.reset_input_buffer()
-        self.port.write(f"{object_id}\n".encode("ascii"))
-        reply = wait_for(self.port, DONE_REPLIES[object_id], DONE_TIMEOUT)
-        log(f"{self.name}: id {object_id} 완료 ({reply})")
+        self.port.write(f"{command}\n".encode("ascii"))
+        wait_for(self.port, done, DONE_TIMEOUT)
+        log(f"{self.name}: id {object_id} 완료 ({done})")
 
 
 def arduino_ports():
@@ -152,26 +143,22 @@ def arduino_ports():
     return sorted(ports)
 
 
-def find_arms(arms):
-    """연결된 아두이노를 하나씩 열어 보고 어느 팔인지 찾아 연결한다."""
+def find_arm_ports():
+    """연결된 아두이노를 하나씩 열어 보고 로봇팔인 포트를 모두 돌려준다."""
+    found = []
     for device in arduino_ports():
         try:
-            port, reply = open_port(device)
+            open_port(device).close()
         except (serial.SerialException, TimeoutError, RuntimeError) as error:
             log(f"{device}: 건너뜀 ({error})")
-            continue
-        for arm in arms:
-            if arm.replies[0] == reply and arm.port is None:
-                arm.device, arm.port = device, port
-                log(f"{arm.name}: 연결됨 ({arm.device})")
-                break
         else:
-            port.close()
-            log(f"{device}: 같은 펌웨어의 팔이 이미 있어 건너뜀. --my-port, --other-port로 지정하세요")
+            log(f"{device}: 로봇팔 찾음")
+            found.append(device)
+    return found
 
 
 def create_mqtt_client(arms):
-    arm_by_id = {object_id: arm for arm in arms for object_id in arm.ids}
+    arm_by_id = {object_id: arm for arm in arms for object_id in arm.actions}
 
     # paho-mqtt 1.x(젯슨의 Python 3.6)와 2.x는 콜백 인자가 달라서 둘 다 받을 수 있게 한다
     def on_connect(client, userdata, flags, reason_code, properties=None):
@@ -210,26 +197,28 @@ def create_mqtt_client(arms):
 
 def main():
     parser = argparse.ArgumentParser(description="MQTT 로봇팔 클라이언트")
-    parser.add_argument("--my-port", help="내 팔 포트. 다른 팔이 없으면 id 0~3, 있으면 2, 3을 맡는다. 예: COM3, /dev/ttyACM0")
-    parser.add_argument("--other-port", help="다른 팀원 팔(id 0, 1) 포트. 예: COM4, /dev/ttyACM1")
+    parser.add_argument("--my-port", help="내 팔(id 0, 1) 포트. 예: COM3, /dev/ttyACM0")
+    parser.add_argument("--other-port", help="다른 팔(id 2, 3) 포트. 예: COM4, /dev/ttyACM1")
     parser.add_argument("--mqtt-host", default=MQTT_HOST)
     parser.add_argument("--mqtt-port", type=int, default=MQTT_PORT)
     args = parser.parse_args()
 
-    my_arm = Arm("내 팔", MY_IDS, (MY_REPLY,), args.my_port)
-    other_arm = Arm("다른 팔", OTHER_IDS, (OTHER_REPLY, MY_REPLY), args.other_port)
-    arms = [my_arm, other_arm]
     if not args.my_port and not args.other_port:
         log("아두이노를 찾는 중...")
-        find_arms(arms)
-    if other_arm.device is None:
-        my_arm.ids = OTHER_IDS + MY_IDS  # 팔이 하나면 모든 id를 맡는다
-    # 포트를 지정하지 않았거나 찾지 못한 팔은 쓰지 않는다
-    arms = [arm for arm in arms if arm.device is not None]
-    if not arms:
-        parser.exit(1, "연결된 팔이 없습니다. --my-port, --other-port로 포트를 지정해 보세요.\n")
+        found = find_arm_ports()
+        if not found:
+            parser.exit(1, "연결된 팔이 없습니다. --my-port로 포트를 지정해 보세요.\n")
+        if len(found) > 1:  # 펌웨어가 같아서 어느 팔인지 구분할 수 없다
+            parser.exit(1, f"팔이 여러 개입니다({', '.join(found)}). --my-port, --other-port로 지정하세요.\n")
+        args.my_port = found[0]
+
+    arms = []
+    if args.my_port:
+        arms.append(Arm("내 팔", MY_ACTIONS, args.my_port))
+    if args.other_port:
+        arms.append(Arm("다른 팔", OTHER_ACTIONS, args.other_port))
     for arm in arms:
-        log(f"{arm.name}: 담당 id {list(arm.ids)}")
+        log(f"{arm.name}: 담당 id {sorted(arm.actions)}")
         arm.start()
 
     client = create_mqtt_client(arms)

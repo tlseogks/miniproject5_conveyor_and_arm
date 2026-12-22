@@ -10,17 +10,18 @@ import time
 import mujoco
 import mujoco.viewer
 
-HOME_ANGLES = [0, 0]  # 서보 1, 2의 기본자세 (아두이노의 0번, 1번 서보)
-STEP_DELAY = 0.010  # 1도 움직일 때마다 기다리는 시간(초)
+HOME_ANGLES = [90, 90]  # 서보 1, 2(D5, D6)의 기본자세
+STEP_DELAY = 1 / 240  # 1도 움직이는 시간(초). main.cpp의 MAX_SPEED_DPS
+SETTLE = 0.3  # 각 단계가 끝난 뒤 기다리는 시간(초). main.cpp의 SETTLE_MS
 
-SERVO_1 = 0
+SERVO_1, SERVO_2 = 0, 1
 SERVO_COUNT = len(HOME_ANGLES)
 
 # (서보 번호, 목표 각도) 순서. main.cpp의 동작을 바꾸면 여기도 바꿔야 한다.
 SEQUENCES = {
-    "strike": [(SERVO_1, 0), (SERVO_1, 180), (SERVO_1, 0)],
-    "close": [(SERVO_1, 90)],
-    "open": [(SERVO_1, 0)],
+    "0": [(SERVO_1, 120), (SERVO_2, 170), (SERVO_1, 10), (SERVO_2, 90), (SERVO_1, 90)],
+    "1": [(SERVO_1, 60), (SERVO_2, 170), (SERVO_1, 170), (SERVO_2, 90), (SERVO_1, 90)],
+    "H": [(SERVO_1, 90), (SERVO_2, 90)],
 }
 
 # 서보 1: 밑판 회전(90도 = 컨베이어 쪽), 서보 2: 어깨(90도 = 수직, 0도 = 수평)
@@ -127,6 +128,8 @@ class ArmSim:
                 self.data.ctrl[index] = math.radians(self.angles[index])
                 next_time += STEP_DELAY
                 time.sleep(max(0, next_time - time.perf_counter()))
+            next_time += SETTLE
+            time.sleep(max(0, next_time - time.perf_counter()))
 
     def close(self):
         self._stop.set()
